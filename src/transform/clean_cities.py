@@ -1,200 +1,173 @@
 
 import pandas as pd
-import re
+import logging
 from pathlib import Path
+
 
 # ==========================================
 # 1. File Paths
 # ==========================================
 
-INPUT_PATH = Path("data/raw/cities_raw.csv")
-OUTPUT_PATH = Path("data/processed/cities_clean.csv")
+ROOT_DIR = Path(__file__).resolve().parents[2]
+
+INPUT_PATH = ROOT_DIR / "data" / "raw" / "cities_raw.csv"
+OUTPUT_PATH = ROOT_DIR / "data" / "processed" / "cities_clean.csv"
+
+logger = logging.getLogger(__name__)
 
 
 # ==========================================
-# 2. Read Raw Data
+# 2. Cleaning Function
 # ==========================================
 
-print("=" * 60)
-print("CITY DATA CLEANING")
-print("=" * 60)
+def clean_cities():
 
-df = pd.read_csv(
-    INPUT_PATH,
-    header=[0, 1],
-    encoding="utf-8-sig"
-)
+    try:
+        logger.info("Starting Cities Cleaning")
 
-print("\nOriginal Shape:", df.shape)
+        # Read Raw Data
+        df = pd.read_csv(
+            INPUT_PATH,
+            header=[0, 1],
+            encoding="utf-8-sig"
+        )
 
+        logger.info(f"Original Shape: {df.shape}")
 
-# ==========================================
-# 3. Flatten MultiIndex Columns
-# ==========================================
+        # Flatten MultiIndex Columns
+        new_columns = [
+            "city",
+            "country",
+            "un_population_2025",
+            "city_proper_definition",
+            "city_proper_population",
+            "city_proper_area",
+            "city_proper_density",
+            "urban_population",
+            "urban_area",
+            "urban_density",
+            "metro_population",
+            "metro_area",
+            "metro_density"
+        ]
 
-new_columns = [
-    "city",
-    "country",
-    "un_population_2025",
-    "city_proper_definition",
-    "city_proper_population",
-    "city_proper_area",
-    "city_proper_density",
-    "urban_population",
-    "urban_area",
-    "urban_density",
-    "metro_population",
-    "metro_area",
-    "metro_density"
-]
+        if len(df.columns) != len(new_columns):
+            raise ValueError(
+                f"Expected 13 columns, found {len(df.columns)}"
+            )
 
-if len(df.columns) != len(new_columns):
-    raise ValueError(
-        f"Expected 13 columns, found {len(df.columns)}"
-    )
+        df.columns = new_columns
 
-df.columns = new_columns
+        # Clean Text Columns
+        text_columns = [
+            "city",
+            "country",
+            "city_proper_definition"
+        ]
 
-print("\nColumns after flattening:")
-print(df.columns.tolist())
+        for col in text_columns:
+            df[col] = (
+                df[col]
+                .astype("string")
+                .str.strip()
+                .str.replace(r"\[[^\]]*\]", "", regex=True)
+                .str.strip()
+            )
 
+        # Remove Empty Rows and Repeated Headers
+        df = df[
+            df["city"].notna()
+            & df["country"].notna()
+            & (df["city"].str.lower() != "city")
+        ].copy()
 
-# ==========================================
-# 4. Clean Text Columns
-# ==========================================
+        # Clean Numeric Columns
+        numeric_columns = [
+            "un_population_2025",
+            "city_proper_population",
+            "city_proper_area",
+            "city_proper_density",
+            "urban_population",
+            "urban_area",
+            "urban_density",
+            "metro_population",
+            "metro_area",
+            "metro_density"
+        ]
 
-text_columns = [
-    "city",
-    "country",
-    "city_proper_definition"
-]
+        for col in numeric_columns:
 
-for col in text_columns:
-    df[col] = (
-        df[col]
-        .astype("string")
-        .str.strip()
-        .str.replace(r"\[[^\]]*\]", "", regex=True)
-        .str.strip()
-    )
+            df[col] = (
+                df[col]
+                .astype("string")
+                .str.replace(r"\[[^\]]*\]", "", regex=True)
+                .str.replace(",", "", regex=False)
+                .str.strip()
+            )
 
-# Remove empty rows and repeated headers
-df = df[
-    df["city"].notna()
-    & df["country"].notna()
-    & (df["city"].str.lower() != "city")
-].copy()
+            df[col] = pd.to_numeric(
+                df[col],
+                errors="coerce"
+            )
 
+        # Remove Duplicates
+        before = len(df)
 
-# ==========================================
-# 5. Clean Numeric Columns
-# ==========================================
+        df = df.drop_duplicates(
+            subset=["city", "country"]
+        )
 
-numeric_columns = [
-    "un_population_2025",
-    "city_proper_population",
-    "city_proper_area",
-    "city_proper_density",
-    "urban_population",
-    "urban_area",
-    "urban_density",
-    "metro_population",
-    "metro_area",
-    "metro_density"
-]
+        after = len(df)
 
-for col in numeric_columns:
+        logger.info(f"Duplicates Removed: {before - after}")
 
-    df[col] = (
-        df[col]
-        .astype("string")
-        .str.replace(r"\[[^\]]*\]", "", regex=True)
-        .str.replace(",", "", regex=False)
-        .str.strip()
-    )
+        # Handle Missing Values
+        logger.info("Missing Values:")
+        logger.info("\n" + df.isnull().sum().to_string())
 
-    df[col] = pd.to_numeric(
-        df[col],
-        errors="coerce"
-    )
+        # Validate Data
+        population_columns = [
+            "un_population_2025",
+            "city_proper_population",
+            "urban_population",
+            "metro_population"
+        ]
 
+        for col in population_columns:
+            invalid = (df[col] < 0).sum()
+            logger.info(f"Invalid {col}: {invalid}")
 
-# ==========================================
-# 6. Remove Duplicates
-# ==========================================
+        # Save Clean Data
+        OUTPUT_PATH.parent.mkdir(
+            parents=True,
+            exist_ok=True
+        )
 
-before = len(df)
+        df.to_csv(
+            OUTPUT_PATH,
+            index=False,
+            encoding="utf-8-sig"
+        )
 
-df = df.drop_duplicates(
-    subset=["city", "country"]
-)
+        logger.info(f"Final Shape: {df.shape}")
+        logger.info("Cities Cleaning Completed Successfully")
+        logger.info(f"Saved To: {OUTPUT_PATH}")
 
-after = len(df)
+        print("Cities Cleaning Completed Successfully!")
+        print("Final Shape:", df.shape)
+        print("Saved To:", OUTPUT_PATH)
 
-print("\nDuplicates Removed:", before - after)
+        return OUTPUT_PATH
 
-
-# ==========================================
-# 7. Handle Missing Values
-# ==========================================
-
-print("\nMissing Values Before Handling:")
-print(df.isnull().sum())
-
-# Keep missing population values as NaN.
-# Do not replace them with zero because
-# missing data does not mean zero population.
-
-
-# ==========================================
-# 8. Validate Data
-# ==========================================
-
-print("\nInvalid Population Values:")
-
-for col in [
-    "un_population_2025",
-    "city_proper_population",
-    "urban_population",
-    "metro_population"
-]:
-    invalid = (df[col] < 0).sum()
-    print(f"{col}: {invalid}")
+    except Exception:
+        logger.exception("Cities Cleaning Failed")
+        raise
 
 
 # ==========================================
-# 9. Save Clean Data
+# 3. Run Independently
 # ==========================================
 
-OUTPUT_PATH.parent.mkdir(
-    parents=True,
-    exist_ok=True
-)
-
-df.to_csv(
-    OUTPUT_PATH,
-    index=False,
-    encoding="utf-8-sig"
-)
-
-
-# ==========================================
-# 10. Final Report
-# ==========================================
-
-print("\n" + "=" * 60)
-print("CLEANING COMPLETED")
-print("=" * 60)
-
-print("Final Shape:", df.shape)
-
-print("\nFinal Columns:")
-print(df.columns.tolist())
-
-print("\nFirst 5 Rows:")
-print(df.head().to_string(index=False))
-
-print("\nMissing Values After Cleaning:")
-print(df.isnull().sum())
-
-print("\nSaved To:", OUTPUT_PATH)
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    clean_cities()
